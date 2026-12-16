@@ -220,7 +220,7 @@ export class PlayScene extends Phaser.Scene {
       });
     }
     this.cameras.main.shake(120, 0.005);
-    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) navigator.vibrate(50);
+    // スマホを震わせる処理は入れない。iPhone の Safari は「vibrate がある」ように見えて呼ぶとエラーになり、ゲームが止まった
   }
 
   private finish(): void {

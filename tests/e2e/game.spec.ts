@@ -1,6 +1,20 @@
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
 
-const SHOTS = 'test-results/screens';
+/** スクリーンショットの保存先。android と iphone で分ける */
+function shot(name: string): string {
+  return `test-results/screens/${test.info().project.name}-${name}.png`;
+}
+
+// どのテストでも、ページの中でエラーが起きたら失敗にする（エラーが起きるとゲームが止まるため）
+const pageErrors = new WeakMap<Page, string[]>();
+test.beforeEach(({ page }) => {
+  const errors: string[] = [];
+  pageErrors.set(page, errors);
+  page.on('pageerror', (e) => errors.push(e.message));
+});
+test.afterEach(({ page }) => {
+  expect(pageErrors.get(page) ?? [], 'ページの中でエラーが起きた').toEqual([]);
+});
 
 type Sim = { x: number; y: number; vx: number; air: number; jumps: number; crashes: number; score: number; finished: boolean };
 
@@ -39,7 +53,7 @@ test('タイトルが出て、タップで滑り始め、だんだん進む', as
   await page.goto('./');
   await waitScene(page, 'Title');
   await page.waitForTimeout(300);
-  await page.screenshot({ path: `${SHOTS}/1-title.png` });
+  await page.screenshot({ path: shot('1-title') });
   await page.touchscreen.tap(195, 500);
   await waitScene(page, 'Play');
   await page.waitForTimeout(1500);
@@ -48,7 +62,9 @@ test('タイトルが出て、タップで滑り始め、だんだん進む', as
   expect(s.score).toBeGreaterThan(8);
 });
 
-test('指を左右にスライドすると曲がり、スライドではジャンプしない', async ({ page }) => {
+test('指を左右にスライドすると曲がり、スライドではジャンプしない', async ({ page, browserName }) => {
+  // 指をすべらせる操作を送る方法（CDP）が Chromium にしかないため、iPhone の仕組みでは飛ばす。入力の処理は同じ
+  test.skip(browserName !== 'chromium', '指をすべらせる操作は Chromium でだけ送れる');
   await startFromTitle(page, '?seed=7');
   const cdp = await page.context().newCDPSession(page);
   await page.waitForTimeout(200);
@@ -67,7 +83,7 @@ test('指を左右にスライドすると曲がり、スライドではジャ�
     await page.waitForTimeout(16);
   }
   await page.waitForTimeout(500);
-  await page.screenshot({ path: `${SHOTS}/2-play.png` });
+  await page.screenshot({ path: shot('2-play') });
   const x2 = (await sim(page)).x;
   expect(x2).toBeLessThan(x1 - 1);
   await touch(cdp, 'touchEnd');
@@ -81,12 +97,29 @@ test('指を左右にスライドすると曲がり、スライドではジャ�
 test('すばやくタップするとジャンプする', async ({ page }) => {
   await startFromTitle(page, '?seed=7');
   await page.waitForTimeout(300);
-  await page.touchscreen.tap(200, 700);
+  // 画面の下のほう（iPhone の大きさだと画面の高さが 659 しかないので、割合で決める）
+  const p = await toPage(page, 200, 0.8);
+  await page.touchscreen.tap(p.x, p.y);
   await page.waitForTimeout(150);
   const s = await sim(page);
   expect(s.jumps).toBe(1);
   expect(s.air).toBeGreaterThan(0);
-  await page.screenshot({ path: `${SHOTS}/3-jump.png` });
+  await page.screenshot({ path: shot('3-jump') });
+});
+
+test('障害物にぶつかっても、止まらずに滑り続ける', async ({ page }) => {
+  // コース3番は、スタートからまっすぐ滑ると 81m あたり（約8秒）で障害物にぶつかる
+  await startFromTitle(page, '?seed=3');
+  await page.waitForFunction(() => ((window.__awv?.sim as { crashes: number } | undefined)?.crashes ?? 0) > 0, null, {
+    timeout: 20_000,
+  });
+  const atCrash = await sim(page);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: shot('7-crash') });
+  await page.waitForTimeout(1600);
+  const later = await sim(page);
+  expect(later.y).toBeGreaterThan(atCrash.y + 5);
+  expect(later.score).toBeGreaterThan(atCrash.score);
 });
 
 test('自動操縦でぶつからずにゴールしてリザルトへ、「もう一回」で次が始まる', async ({ page }) => {
@@ -97,7 +130,7 @@ test('自動操縦でぶつからずにゴールしてリザルトへ、「も�
   expect(r.score).toBe(150);
   expect(r.practice).toBe(true);
   await page.waitForTimeout(700);
-  await page.screenshot({ path: `${SHOTS}/4-result.png` });
+  await page.screenshot({ path: shot('4-result') });
   const btn = await toPage(page, 200, 0.74);
   await page.touchscreen.tap(btn.x, btn.y);
   await waitScene(page, 'Play');
@@ -106,14 +139,14 @@ test('自動操縦でぶつからずにゴールしてリザルトへ、「も�
 test('障害物が多い後半の画面', async ({ page }) => {
   await startFromTitle(page, '?seed=3&auto=1&start=1400');
   await page.waitForTimeout(1500);
-  await page.screenshot({ path: `${SHOTS}/6-midcourse.png` });
+  await page.screenshot({ path: shot('6-midcourse') });
   expect((await sim(page)).crashes).toBe(0);
 });
 
 test('ゴールの直前の画面', async ({ page }) => {
   await startFromTitle(page, '?seed=1&auto=1&start=1975');
   await page.waitForFunction(() => ((window.__awv?.sim as { y: number } | undefined)?.y ?? 0) > 1987);
-  await page.screenshot({ path: `${SHOTS}/5-goal.png` });
+  await page.screenshot({ path: shot('5-goal') });
 });
 
 test('保存した自己ベストがタイトルに出る', async ({ page }) => {
